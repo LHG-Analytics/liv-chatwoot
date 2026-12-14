@@ -1,11 +1,14 @@
 class Webhooks::WhatsappEventsJob < MutexApplicationJob
-  queue_as :low
+  # LIV (A2): eventos de modelo (chegam por WABA, sem número) vão para 'campaign' e para o CRM, sem tocar no atendimento.
+  queue_as { Crm::ModelosStatus.webhook?(arguments.first) ? :campaign : :low }
   # Retry budget (19 × 2s = 38s) must exceed the 30s lock TTL set in `perform`, otherwise
   # a webhook that arrives just after the lock is acquired can exhaust retries before the
   # holder finishes and silently drop its message.
   retry_on LockAcquisitionError, wait: 2.seconds, attempts: 20
 
   def perform(params = {})
+    return Crm::ModelosStatus.do_webhook(params) if Crm::ModelosStatus.webhook?(params)
+
     channel = find_channel_from_whatsapp_business_payload(params)
 
     if channel_is_inactive?(channel)

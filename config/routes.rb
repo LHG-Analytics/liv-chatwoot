@@ -624,6 +624,8 @@ Rails.application.routes.draw do
   post 'webhooks/whatsapp/:phone_number', to: 'webhooks/whatsapp#process_payload'
   # LIV (5a): aviso do CRM de lote de disparo de WhatsApp liberado (HMAC; o Chat Liv é o executor)
   post 'webhooks/crm/disparos', to: 'webhooks/crm_disparos#create'
+  # LIV (A1): o CRM pede a criação de um modelo de WhatsApp na Meta (HMAC próprio)
+  post 'webhooks/crm/modelos', to: 'webhooks/crm_modelos#create'
   get 'webhooks/instagram', to: 'webhooks/instagram#verify'
   post 'webhooks/instagram', to: 'webhooks/instagram#events'
   post 'webhooks/tiktok', to: 'webhooks/tiktok#events'
