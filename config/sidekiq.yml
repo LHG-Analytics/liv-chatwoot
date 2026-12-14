@@ -22,6 +22,9 @@
   - mailers
   - action_mailbox_routing
   - low
+  # LIV (5a): disparos de WhatsApp do CRM e envio dos eventos ao CRM. Enquanto o Liv não tiver um
+  # worker só de campanha (como o chatwoot_worker_campanha do Chat LHG), o worker principal atende esta fila.
+  - campaign
   - scheduled_jobs
   - deferred
   - purgable
