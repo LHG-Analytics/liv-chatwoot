@@ -102,9 +102,8 @@ class Crm::DisparoLoteJob < ApplicationJob
 
   def enviar(inbox, sender, lote, pessoa)
     telefone = pessoa['contato'].to_s
-    return falhou(pessoa['id_crm'], 'telefone inválido') unless telefone.match?(Crm::Disparos::TELEFONE)
-    return falhou(pessoa['id_crm'], 'parâmetro vazio no corpo') if sender.parametros_corpo(pessoa).any?(&:blank?)
-    return falhou(pessoa['id_crm'], 'optout no chat') if optout?(inbox, telefone)
+    invalido = motivo_invalido(inbox, sender, pessoa, telefone)
+    return falhou(pessoa['id_crm'], invalido) if invalido
 
     wamid, motivo = enviar_registrando(inbox, sender, lote, pessoa, telefone)
     return falhou(pessoa['id_crm'], motivo) if wamid.blank?
@@ -112,6 +111,15 @@ class Crm::DisparoLoteJob < ApplicationJob
     enviou(pessoa['id_crm'])
     Crm::Eventos.push(:id_crm, { id: "#{wamid}:aceito", campanha: lote['campanha'], id_crm: pessoa['id_crm'], canal: 'whatsapp',
                                  tipo: 'aceito', em: Crm::Eventos.hora(Time.current), ref: "disparo-#{@disparo_id}" })
+  end
+
+  # Motivo para não enviar (sem chamar a Meta), ou nil.
+  def motivo_invalido(inbox, sender, pessoa, telefone)
+    return 'telefone inválido' unless telefone.match?(Crm::Disparos::TELEFONE)
+    return 'parâmetro inválido no corpo' unless sender.textos_fixos_validos?
+    return 'parâmetro vazio no corpo' if sender.parametros_corpo(pessoa).any?(&:blank?)
+
+    'optout no chat' if optout?(inbox, telefone)
   end
 
   def optout?(inbox, telefone)

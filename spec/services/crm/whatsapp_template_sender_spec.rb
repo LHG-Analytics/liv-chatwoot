@@ -41,4 +41,34 @@ RSpec.describe Crm::WhatsappTemplateSender do
     whatsapp['cabecalho'] = { 'tipo' => 'video', 'url' => 'https://crm.lhgmoteis.com.br/v.mp4' }
     expect(described_class.new(channel: channel, disparo_id: '77', whatsapp: whatsapp).imagem).to be_nil
   end
+
+  it 'corpo com campo da pessoa e texto fixo do público: {{1}} e {{2}} na ordem' do
+    whatsapp['parametros_corpo'] = ['primeiro_nome', { 'texto' => 'viernes, 19h' }]
+
+    expect(componentes.find { |c| c['type'] == 'body' }['parameters'])
+      .to eq([{ 'type' => 'text', 'text' => 'Ana' }, { 'type' => 'text', 'text' => 'viernes, 19h' }])
+  end
+
+  it 'texto fixo vazio, acima de 60 caracteres ou com quebra de linha é inválido' do
+    sender = lambda do |texto|
+      described_class.new(channel: channel, disparo_id: '77', whatsapp: whatsapp.merge('parametros_corpo' => [{ 'texto' => texto }]))
+    end
+
+    expect(sender.call('viernes, 19h').textos_fixos_validos?).to be(true)
+    expect(sender.call(' ').textos_fixos_validos?).to be(false)
+    expect(sender.call('x' * 61).textos_fixos_validos?).to be(false)
+    expect(sender.call("linea 1\nlinea 2").textos_fixos_validos?).to be(false)
+  end
+
+  it 'botao_valor: o parâmetro do botão é o valor fixo, igual para todos' do
+    whatsapp.merge!('botao_codigo' => nil, 'botao_valor' => 'promo-diciembre')
+
+    expect(componentes.find { |c| c['type'] == 'button' }['parameters']).to eq([{ 'type' => 'text', 'text' => 'promo-diciembre' }])
+  end
+
+  it 'sem botao_codigo e sem botao_valor: nenhum parâmetro de botão' do
+    whatsapp.merge!('botao_codigo' => nil, 'botao_valor' => nil)
+
+    expect(componentes.pluck('type')).to eq(%w[body])
+  end
 end

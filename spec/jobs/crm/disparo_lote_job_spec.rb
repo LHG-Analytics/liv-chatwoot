@@ -68,6 +68,17 @@ RSpec.describe Crm::DisparoLoteJob do
     expect(eventos.pluck('id')).to contain_exactly('wamid.1:aceito', 'wamid.2:aceito')
   end
 
+  it "texto fixo inválido no corpo: todos voltam 'parâmetro inválido no corpo' sem chamar a Meta" do
+    stub_lote(body: lote.deep_merge(whatsapp: { parametros_corpo: ['primeiro_nome', { texto: 'x' * 61 }] }))
+    described_class.perform_now('77', 1)
+
+    expect(meta).not_to have_been_requested
+    expect(a_request(:post, resultado_url).with(body: { enviados: 0, ids_executor: 0,
+                                                        falhas: [{ id_crm: 'aaaaaaaaaaaaaaaa', motivo: 'parâmetro inválido no corpo' },
+                                                                 { id_crm: 'bbbbbbbbbbbbbbbb', motivo: 'parâmetro inválido no corpo' }] }))
+      .to have_been_made
+  end
+
   it "quem tem a etiqueta optout-promocoes não recebe e volta como falha 'optout no chat'" do
     create(:contact, account: account, phone_number: '+593990000002').add_labels(['optout-promocoes'])
     stub_lote
