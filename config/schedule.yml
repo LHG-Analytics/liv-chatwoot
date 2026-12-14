@@ -81,3 +81,10 @@ crm_eventos_flush:
   cron: '* * * * *'
   class: 'Crm::EventosFlushJob'
   queue: campaign
+
+# executed every 10 minutes
+# LIV (A2): status dos modelos de WhatsApp de cada caixa para o CRM (desligado sem CRM_EVENTOS_TOKEN)
+crm_modelos_sync:
+  cron: '*/10 * * * *'
+  class: 'Crm::ModelosSyncJob'
+  queue: campaign
