@@ -1,7 +1,9 @@
 # LIV (5a): envia 1 modelo de WhatsApp de um disparo do CRM pela Cloud API, com:
 # - cabeçalho com imagem = link público de 'cabecalho' { tipo: 'image', url } (quando o lote traz);
-# - corpo {{n}} = campos da pessoa em 'parametros_corpo' (hoje, o primeiro nome);
-# - botão de URL dinâmica {{1}} = '<botao_codigo>-<id_crm>' (quando o lote traz botao_codigo);
+# - corpo {{n}} = itens de 'parametros_corpo': nome de campo da pessoa ('primeiro_nome') ou texto fixo do
+#   público { texto } (até 60 caracteres, sem quebra de linha);
+# - botão de URL dinâmica {{1}} = '<botao_codigo>-<id_crm>' (botao_codigo) ou o valor fixo botao_valor;
+#   sem os dois, nenhum parâmetro de botão (URL fixa ou sem botão de URL);
 # - biz_opaque_callback_data = 'crm:<disparo_id>:<id_crm>'.
 # Devolve [wamid, nil] ou [nil, motivo]. O motivo é o código e o título da Meta, sem contato.
 class Crm::WhatsappTemplateSender
@@ -18,8 +20,17 @@ class Crm::WhatsappTemplateSender
     [nil, "rede: #{e.class.name}"]
   end
 
+  TEXTO_FIXO_MAXIMO = 60
+
   def parametros_corpo(pessoa)
-    Array(whatsapp['parametros_corpo']).map { |campo| pessoa[campo].to_s.strip }
+    Array(whatsapp['parametros_corpo']).map { |item| item.is_a?(Hash) ? item['texto'].to_s.strip : pessoa[item].to_s.strip }
+  end
+
+  def textos_fixos_validos?
+    Array(whatsapp['parametros_corpo']).grep(Hash).all? do |item|
+      texto = item['texto'].to_s
+      texto.strip.present? && texto.length <= TEXTO_FIXO_MAXIMO && !texto.match?(/[\r\n]/)
+    end
   end
 
   def imagem
@@ -54,10 +65,14 @@ class Crm::WhatsappTemplateSender
     lista << { type: 'header', parameters: [{ type: 'image', image: { link: imagem } }] } if imagem
     corpo = parametros_corpo(pessoa).map { |texto| { type: 'text', text: texto } }
     lista << { type: 'body', parameters: corpo } if corpo.any?
-    if whatsapp['botao_codigo'].present?
-      lista << { type: 'button', sub_type: 'url', index: '0',
-                 parameters: [{ type: 'text', text: "#{whatsapp['botao_codigo']}-#{pessoa['id_crm']}" }] }
-    end
+    botao = parametro_botao(pessoa)
+    lista << { type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: botao }] } if botao
     lista
+  end
+
+  def parametro_botao(pessoa)
+    return "#{whatsapp['botao_codigo']}-#{pessoa['id_crm']}" if whatsapp['botao_codigo'].present?
+
+    whatsapp['botao_valor'].presence
   end
 end
