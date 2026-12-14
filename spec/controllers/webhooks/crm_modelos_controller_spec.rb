@@ -4,8 +4,8 @@ require 'rails_helper'
 RSpec.describe 'Webhooks::CrmModelosController', type: :request do
   let(:segredo) { 'segredo-de-teste' }
   let(:channel) do
-    create(:channel_whatsapp, provider: 'whatsapp_cloud', validate_provider_config: false, sync_templates: false,
-                              provider_config: { 'api_key' => 'token-da-caixa', 'phone_number_id' => '111', 'business_account_id' => 'waba1' })
+    # A factory fixa api_key test_key e business_account_id (WABA) 123456789 nas caixas whatsapp_cloud.
+    create(:channel_whatsapp, provider: 'whatsapp_cloud', validate_provider_config: false, sync_templates: false)
   end
   let(:graph) { 'https://graph.facebook.com/v22.0' }
   let(:arte_url) { 'https://crm.lhgmoteis.com.br/m/abc123.png' }
@@ -18,7 +18,7 @@ RSpec.describe 'Webhooks::CrmModelosController', type: :request do
                  exemplo: 'https://crm.lhgmoteis.com.br/r/a1b2c3-0123456789abcdef' }] }
   end
   let!(:busca) do
-    stub_request(:get, %r{#{graph}/waba1/message_templates}).to_return(status: 200, body: { data: [] }.to_json, headers: json)
+    stub_request(:get, %r{#{graph}/123456789/message_templates}).to_return(status: 200, body: { data: [] }.to_json, headers: json)
   end
 
   def json = { 'Content-Type' => 'application/json' }
@@ -32,10 +32,10 @@ RSpec.describe 'Webhooks::CrmModelosController', type: :request do
 
   def stub_upload
     stub_request(:get, arte_url).to_return(status: 200, body: 'PNGBYTES', headers: { 'Content-Type' => 'image/png' })
-    stub_request(:get, "#{graph}/app?fields=id").with(headers: { 'Authorization' => 'Bearer token-da-caixa' })
+    stub_request(:get, "#{graph}/app?fields=id").with(headers: { 'Authorization' => 'Bearer test_key' })
                                                 .to_return(status: 200, body: { id: 'app9' }.to_json, headers: json)
     stub_request(:post, %r{#{graph}/app9/uploads}).to_return(status: 200, body: { id: 'upload:sessao1' }.to_json, headers: json)
-    upload = { headers: { 'Authorization' => 'OAuth token-da-caixa', 'file_offset' => '0' }, body: 'PNGBYTES' }
+    upload = { headers: { 'Authorization' => 'OAuth test_key', 'file_offset' => '0' }, body: 'PNGBYTES' }
     stub_request(:post, "#{graph}/upload:sessao1").with(upload)
                                                   .to_return(status: 200, body: { h: 'HANDLE1' }.to_json, headers: json)
   end
@@ -46,7 +46,7 @@ RSpec.describe 'Webhooks::CrmModelosController', type: :request do
 
   it 'cria na WABA da marca: imagem pelo header_handle, corpo com exemplo, botão de URL no índice 0; 201' do
     stub_upload
-    criar = stub_request(:post, "#{graph}/waba1/message_templates")
+    criar = stub_request(:post, "#{graph}/123456789/message_templates")
             .to_return(status: 200, body: { id: '1717', status: 'PENDING', category: 'MARKETING' }.to_json, headers: json)
 
     pedir(modelo)
@@ -70,7 +70,7 @@ RSpec.describe 'Webhooks::CrmModelosController', type: :request do
 
   it 'já existe na Meta (nome + idioma): 200 com o id e o status, sem recriar' do
     remove_request_stub(busca)
-    stub_request(:get, %r{#{graph}/waba1/message_templates})
+    stub_request(:get, %r{#{graph}/123456789/message_templates})
       .to_return(status: 200, headers: json,
                  body: { data: [{ id: '1717', name: 'liv_refuerzo_d3', language: 'es', status: 'APPROVED', category: 'MARKETING' }] }.to_json)
 
@@ -78,13 +78,13 @@ RSpec.describe 'Webhooks::CrmModelosController', type: :request do
 
     expect(response).to have_http_status(:ok)
     expect(response.parsed_body).to eq('id_meta' => '1717', 'status' => 'APPROVED', 'categoria' => 'MARKETING')
-    expect(a_request(:post, "#{graph}/waba1/message_templates")).not_to have_been_made
+    expect(a_request(:post, "#{graph}/123456789/message_templates")).not_to have_been_made
     expect(a_request(:get, arte_url)).not_to have_been_made
   end
 
   it 'recusa da Meta: 422 com o texto da Meta' do
     stub_upload
-    stub_request(:post, "#{graph}/waba1/message_templates")
+    stub_request(:post, "#{graph}/123456789/message_templates")
       .to_return(status: 400, headers: json, body: { error: { code: 100, message: 'Invalid parameter',
                                                               error_user_msg: 'Texto do botão inválido' } }.to_json)
 
@@ -101,11 +101,11 @@ RSpec.describe 'Webhooks::CrmModelosController', type: :request do
 
     expect(response).to have_http_status(:unprocessable_entity)
     expect(response.parsed_body['erro']).to include('JPG ou PNG')
-    expect(a_request(:post, "#{graph}/waba1/message_templates")).not_to have_been_made
+    expect(a_request(:post, "#{graph}/123456789/message_templates")).not_to have_been_made
   end
 
   it 'sem cabeçalho: não sobe arte' do
-    criar = stub_request(:post, "#{graph}/waba1/message_templates")
+    criar = stub_request(:post, "#{graph}/123456789/message_templates")
             .to_return(status: 200, body: { id: '1718', status: 'PENDING', category: 'MARKETING' }.to_json, headers: json)
 
     pedir(modelo.merge(cabecalho: nil))

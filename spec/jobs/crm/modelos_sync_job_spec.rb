@@ -3,8 +3,8 @@ require 'rails_helper'
 # LIV (A2): status dos modelos para o CRM pela sincronização de 10 min e pelo webhook da Meta (por WABA).
 RSpec.describe Crm::ModelosSyncJob do
   let(:channel) do
-    create(:channel_whatsapp, provider: 'whatsapp_cloud', validate_provider_config: false, sync_templates: false,
-                              provider_config: { 'api_key' => 'token-da-caixa', 'phone_number_id' => '111', 'business_account_id' => 'waba1' })
+    # A factory fixa api_key test_key e business_account_id (WABA) 123456789 nas caixas whatsapp_cloud.
+    create(:channel_whatsapp, provider: 'whatsapp_cloud', validate_provider_config: false, sync_templates: false)
   end
   let(:graph) { 'https://graph.facebook.com/v22.0' }
   let(:status_url) { 'https://crm.lhgmoteis.com.br/api/campanhas/modelos/status' }
@@ -19,15 +19,15 @@ RSpec.describe Crm::ModelosSyncJob do
   def json = { 'Content-Type' => 'application/json' }
 
   def stub_lista(dados)
-    stub_request(:get, %r{#{graph}/waba1/message_templates}).with(headers: { 'Authorization' => 'Bearer token-da-caixa' })
-                                                            .to_return(status: 200, body: { data: dados }.to_json, headers: json)
+    stub_request(:get, %r{#{graph}/123456789/message_templates}).with(headers: { 'Authorization' => 'Bearer test_key' })
+                                                                .to_return(status: 200, body: { data: dados }.to_json, headers: json)
   end
 
   around { |example| with_modified_env(env) { example.run } }
 
   before do
     allow(Crm::Caixas).to receive(:por_marca).and_return({ 'liv' => channel.inbox.id })
-    Redis::Alfred.delete(format(Crm::ModelosStatus::RETRATO, waba: 'waba1'))
+    Redis::Alfred.delete(format(Crm::ModelosStatus::RETRATO, waba: '123456789'))
   end
 
   it 'manda ao CRM os modelos da WABA, com motivo, qualidade e categoria; na 2ª vez, só o que mudou' do
@@ -90,7 +90,7 @@ RSpec.describe Crm::ModelosSyncJob do
 
   describe 'webhook da Meta (Webhooks::WhatsappEventsJob)' do
     def evento(field, value)
-      { object: 'whatsapp_business_account', entry: [{ id: 'waba1', changes: [{ field: field, value: value }] }] }
+      { object: 'whatsapp_business_account', entry: [{ id: '123456789', changes: [{ field: field, value: value }] }] }
     end
 
     let(:status_evento) do
