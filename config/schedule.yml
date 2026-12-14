@@ -74,3 +74,10 @@ remove_orphan_conversations_job:
   cron: '0 */12 * * *'
   class: 'Internal::RemoveOrphanConversationsJob'
   queue: housekeeping
+
+# LIV (5a): manda ao CRM os eventos de envio dos disparos (aceito), em lotes de até 500.
+# Desligado (não faz nada) enquanto não houver CRM_EVENTOS_TOKEN no ambiente.
+crm_eventos_flush:
+  cron: '* * * * *'
+  class: 'Crm::EventosFlushJob'
+  queue: campaign
