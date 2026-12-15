@@ -5,8 +5,10 @@
 # 2. Envia pessoa a pessoa no ritmo da caixa (Whatsapp::CampaignThrottle). Quando o minuto enche, reagenda o
 #    próprio job e, ao voltar, pede o MESMO lote de novo e pula quem já foi (retomada sem reenvio).
 #    Cada envio vira contato + conversa + mensagem 'template' no Chatwoot, com additional_attributes.crm
-#    (campanha, id_crm, ref 'disparo-<id>'), pronto para os status, o 'respondeu' e o 'saiu' da F3
-#    (porte seguinte), e a IA vê a campanha no histórico. Quem tem a etiqueta optout-promocoes não recebe ('optout no chat').
+#    (campanha, id_crm, ref 'disparo-<id>'), pronto para os status, o 'respondeu' e o 'saiu' (Crm::WhatsappEventosService),
+#    e a IA vê a campanha no histórico. Quem tem a etiqueta optout-promocoes não recebe ('optout no chat').
+#    Evento 'aceito' para cada envio; evento 'falha' com 'codigo' para o optout ('optout_chat') e para a recusa da Meta
+#    no envio (o código dela, ou 'sem_retorno_meta'). As demais recusas locais vão só no resultado do lote.
 #    Modelo com cabeçalho de imagem e lote sem whatsapp.cabecalho: todos voltam 'modelo pede imagem', sem Meta.
 # 3. POST do resultado { enviados, ids_executor, falhas[{id_crm, motivo}] }, sem contato.
 # Nada de telefone ou nome em log.
@@ -18,6 +20,7 @@ class Crm::DisparoLoteJob < ApplicationJob
 
   CHAVE = 'liv:crm_disparo:%<disparo>s:%<lote>d:%<tipo>s'.freeze
   TTL = 7.days
+  OPTOUT = 'optout no chat'.freeze
   LOCK_TTL = 10.minutes
 
   def perform(disparo_id, lote)
@@ -103,14 +106,24 @@ class Crm::DisparoLoteJob < ApplicationJob
   def enviar(inbox, sender, lote, pessoa)
     telefone = pessoa['contato'].to_s
     invalido = motivo_invalido(inbox, sender, pessoa, telefone)
-    return falhou(pessoa['id_crm'], invalido) if invalido
+    return recusar(lote, pessoa, invalido, invalido == OPTOUT ? Crm::Eventos::CODIGO_OPTOUT : nil) if invalido
 
     wamid, motivo = enviar_registrando(inbox, sender, lote, pessoa, telefone)
-    return falhou(pessoa['id_crm'], motivo) if wamid.blank?
+    return recusar(lote, pessoa, motivo, Crm::Eventos.codigo_falha(motivo.to_s[/\A\d+(?=:)/])) if wamid.blank?
 
     enviou(pessoa['id_crm'])
-    Crm::Eventos.push(:id_crm, { id: "#{wamid}:aceito", campanha: lote['campanha'], id_crm: pessoa['id_crm'], canal: 'whatsapp',
-                                 tipo: 'aceito', em: Crm::Eventos.hora(Time.current), ref: "disparo-#{@disparo_id}" })
+    evento(lote, pessoa, "#{wamid}:aceito", tipo: 'aceito')
+  end
+
+  # Falha no resultado do lote e, com código, também o evento 'falha' (id fixo por disparo e pessoa: reenviar não duplica).
+  def recusar(lote, pessoa, motivo, codigo)
+    falhou(pessoa['id_crm'], motivo)
+    evento(lote, pessoa, "disparo-#{@disparo_id}:#{pessoa['id_crm']}:falha", tipo: 'falha', codigo: codigo) if codigo
+  end
+
+  def evento(lote, pessoa, id, **campos)
+    Crm::Eventos.push(:id_crm, { id: id, campanha: lote['campanha'], id_crm: pessoa['id_crm'], canal: 'whatsapp',
+                                 em: Crm::Eventos.hora(Time.current), ref: "disparo-#{@disparo_id}", **campos })
   end
 
   # Motivo para não enviar (sem chamar a Meta), ou nil.
@@ -119,7 +132,7 @@ class Crm::DisparoLoteJob < ApplicationJob
     return 'parâmetro inválido no corpo' unless sender.textos_fixos_validos?
     return 'parâmetro vazio no corpo' if sender.parametros_corpo(pessoa).any?(&:blank?)
 
-    'optout no chat' if optout?(inbox, telefone)
+    OPTOUT if optout?(inbox, telefone)
   end
 
   def optout?(inbox, telefone)

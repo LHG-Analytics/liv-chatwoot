@@ -10,4 +10,11 @@ RSpec.describe Crm::Eventos do
       expect(['quiero salir', 'salir hoy?', 'cancelar', '', nil].map { |t| described_class.saida?(t) }).to all(be(false))
     end
   end
+
+  describe '.codigo_falha' do
+    it 'usa o código da Meta e, sem ele ou fora do formato do CRM, sem_retorno_meta' do
+      expect([131_026, '131050', nil, '', 'a b'].map { |c| described_class.codigo_falha(c) })
+        .to eq(%w[131026 131050 sem_retorno_meta sem_retorno_meta sem_retorno_meta])
+    end
+  end
 end

@@ -87,6 +87,26 @@ RSpec.describe Crm::DisparoLoteJob do
     expect(meta).to have_been_requested.once
     expect(a_request(:post, resultado_url).with(body: { enviados: 1, ids_executor: 1,
                                                         falhas: [{ id_crm: 'bbbbbbbbbbbbbbbb', motivo: 'optout no chat' }] })).to have_been_made
+    falha = eventos_crm.find { |e| e['tipo'] == 'falha' }
+    expect(falha).to include('id' => 'disparo-77:bbbbbbbbbbbbbbbb:falha', 'id_crm' => 'bbbbbbbbbbbbbbbb', 'codigo' => 'optout_chat',
+                             'campanha' => 'liv-diciembre', 'ref' => 'disparo-77')
+  end
+
+  def eventos_crm = Redis::Alfred.lrange(Crm::Eventos::LISTS[:id_crm], 0, -1).map { |e| JSON.parse(e) }
+
+  it "parâmetro inválido volta só no resultado, sem evento 'falha'" do
+    stub_lote(body: lote.merge(pessoas: [pessoas.first.merge('contato' => '0990000001')]))
+    described_class.perform_now('77', 1)
+
+    expect(eventos_crm).to be_empty
+  end
+
+  it "erro de rede no envio: evento 'falha' com codigo sem_retorno_meta" do
+    stub_request(:post, meta_url).to_timeout
+    stub_lote(body: lote.merge(pessoas: pessoas.first(1)))
+    described_class.perform_now('77', 1)
+
+    expect(eventos_crm.pluck('codigo')).to eq(['sem_retorno_meta'])
   end
 
   it 'erro da Meta vira falha com o código, sem contato, e não deixa mensagem na conversa' do
@@ -98,6 +118,7 @@ RSpec.describe Crm::DisparoLoteJob do
     expect(a_request(:post, resultado_url).with(body: { enviados: 0, ids_executor: 0,
                                                         falhas: [{ id_crm: 'aaaaaaaaaaaaaaaa', motivo: '131026: Message undeliverable' }] }))
       .to have_been_made
+    expect(eventos_crm).to contain_exactly(include('tipo' => 'falha', 'codigo' => '131026', 'id' => 'disparo-77:aaaaaaaaaaaaaaaa:falha'))
     # Recusado pela Meta: rollback, sem mensagem sem source_id na conversa (o SendReplyJob a mandaria como texto).
     expect(Message.where(message_type: :template)).to be_empty
   end
