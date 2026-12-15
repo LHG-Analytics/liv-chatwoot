@@ -88,3 +88,10 @@ crm_modelos_sync:
   cron: '*/10 * * * *'
   class: 'Crm::ModelosSyncJob'
   queue: campaign
+
+# executed every hour
+# LIV (resultado automático, item a): qualidade e limite diário do número de cada marca para o CRM
+crm_numeros_qualidade:
+  cron: '5 * * * *'
+  class: 'Crm::NumerosQualidadeJob'
+  queue: campaign
