@@ -94,6 +94,29 @@ RSpec.describe 'Webhooks::CrmModelosController', type: :request do
     expect(response.parsed_body['erro']).to eq('100: Texto do botão inválido')
   end
 
+  it 'criação estoura o tempo mas a Meta criou: confere de novo e devolve 201 com o id (sem 500)' do
+    remove_request_stub(busca)
+    achado = { data: [{ id: '1488', name: 'liv_refuerzo_d3', language: 'es', status: 'APPROVED', category: 'MARKETING' }] }
+    stub_request(:get, %r{#{graph}/123456789/message_templates})
+      .to_return(status: 200, body: { data: [] }.to_json, headers: json).then
+      .to_return(status: 200, body: achado.to_json, headers: json)
+    stub_request(:post, "#{graph}/123456789/message_templates").to_timeout
+
+    pedir(modelo.merge(cabecalho: nil))
+
+    expect(response).to have_http_status(:created)
+    expect(response.parsed_body).to eq('id_meta' => '1488', 'status' => 'APPROVED', 'categoria' => 'MARKETING')
+  end
+
+  it 'criação estoura o tempo e o modelo não aparece: 422 tempo esgotado (o CRM pode reenviar)' do
+    stub_request(:post, "#{graph}/123456789/message_templates").to_timeout
+
+    pedir(modelo.merge(cabecalho: nil))
+
+    expect(response).to have_http_status(:unprocessable_entity)
+    expect(response.parsed_body['erro']).to include('tempo esgotado')
+  end
+
   it 'arte que não é JPG nem PNG: 422 sem chamar a criação' do
     stub_request(:get, arte_url).to_return(status: 200, body: 'GIF', headers: { 'Content-Type' => 'image/gif' })
 

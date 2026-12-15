@@ -3,25 +3,61 @@
 # - Cabeçalho IMAGE: baixa a arte pública do CRM e sobe pela Resumable Upload API (app do token da caixa,
 #   descoberto por GET /app; WHATSAPP_APP_ID só como reserva) para ter o header_handle do exemplo.
 # - Botões: URL dinâmica sempre no índice 0 (é o que o 5a manda), depois as respostas rápidas.
+# - Prazo: o pedido é síncrono e o rack-timeout derruba o request em 15 s (500 sem id_meta). Todas as chamadas
+#   dividem um PRAZO de 10 s; se a criação estoura, a Meta pode ter criado mesmo assim, então confere de novo por
+#   nome + idioma (até 3 s) e devolve o id. Se não achar, 422 'tempo esgotado' e o CRM pode reenviar (idempotente).
 # Devolve [:criado | :existente, { id_meta, status, categoria }] ou levanta Erro com o texto da Meta.
 class Crm::ModeloMetaService
   class Erro < StandardError; end
+  Tempo = Class.new(Erro)
 
   ARTE_MAXIMA = 5.megabytes
   ARTE_TIPOS = %w[image/jpeg image/png].freeze
-  TIMEOUT = 15
+  PRAZO = 10
+  RECONFERENCIA = 3
+  ERROS_REDE = [Net::OpenTimeout, Net::ReadTimeout, Net::WriteTimeout, SocketError, Errno::ECONNREFUSED, Errno::ECONNRESET,
+                OpenSSL::SSL::SSLError].freeze
 
   pattr_initialize [:channel!, :modelo!]
 
   def perform
+    @inicio = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     existente = buscar_existente
     return [:existente, existente] if existente
 
-    corpo = graph(:post, "#{waba}/message_templates", body: payload.to_json, headers: { 'Content-Type' => 'application/json' })
-    [:criado, { id_meta: corpo['id'].to_s, status: corpo['status'], categoria: corpo['category'] }]
+    criar
   end
 
   private
+
+  def criar
+    corpo = graph(:post, "#{waba}/message_templates", body: payload.to_json, headers: { 'Content-Type' => 'application/json' })
+    [:criado, { id_meta: corpo['id'].to_s, status: corpo['status'], categoria: corpo['category'] }]
+  rescue Tempo
+    @prazo_extra = RECONFERENCIA
+    achado = buscar_existente
+    raise Tempo, 'tempo esgotado esperando a Meta; reenvie (não duplica)' unless achado
+
+    [:criado, achado]
+  end
+
+  # Segundos que a próxima chamada pode esperar; depois do PRAZO, só a reconferência (RECONFERENCIA s).
+  def tempo
+    return @prazo_extra if @prazo_extra
+
+    restante = PRAZO - (Process.clock_gettime(Process::CLOCK_MONOTONIC) - @inicio)
+    raise Tempo, 'tempo esgotado esperando a Meta; reenvie (não duplica)' if restante < 1
+
+    restante
+  end
+
+  def http(metodo, url, **opcoes)
+    HTTParty.send(metodo, url, **opcoes, timeout: tempo)
+  rescue Net::OpenTimeout, Net::ReadTimeout, Net::WriteTimeout
+    raise Tempo, 'tempo esgotado esperando a Meta; reenvie (não duplica)'
+  rescue *ERROS_REDE => e
+    raise Erro, "rede: #{e.class.name}"
+  end
 
   def waba = channel.provider_config['business_account_id']
   def token = channel.provider_config['api_key']
@@ -65,8 +101,8 @@ class Crm::ModeloMetaService
     arte = baixar_arte
     sessao = graph(:post, "#{app_id}/uploads", query: { file_name: File.basename(URI(arte_url).path), file_length: arte[:bytes].bytesize,
                                                         file_type: arte[:tipo] })
-    resposta = HTTParty.post(Crm::Disparos.graph_url(sessao['id']), body: arte[:bytes], timeout: TIMEOUT,
-                                                                    headers: { 'Authorization' => "OAuth #{token}", 'file_offset' => '0' })
+    resposta = http(:post, Crm::Disparos.graph_url(sessao['id']), body: arte[:bytes],
+                                                                  headers: { 'Authorization' => "OAuth #{token}", 'file_offset' => '0' })
     (resposta.parsed_response.is_a?(Hash) && resposta.parsed_response['h'].presence) || raise(Erro, "upload da arte: #{erro_meta(resposta)}")
   end
 
@@ -75,7 +111,7 @@ class Crm::ModeloMetaService
   def baixar_arte
     raise Erro, 'cabeçalho de imagem sem exemplo_url https' unless arte_url.start_with?('https://')
 
-    resposta = HTTParty.get(arte_url, timeout: TIMEOUT)
+    resposta = http(:get, arte_url)
     tipo = resposta.headers['content-type'].to_s.split(';').first
     raise Erro, "arte indisponível (HTTP #{resposta.code})" unless resposta.success?
     raise Erro, "arte precisa ser JPG ou PNG (veio #{tipo})" unless ARTE_TIPOS.include?(tipo)
@@ -87,18 +123,18 @@ class Crm::ModeloMetaService
   # O upload precisa ser no app dono do token da caixa (há mais de um app Meta).
   def app_id
     @app_id ||= graph(:get, 'app', query: { fields: 'id' })['id'].presence || raise(Erro, 'sem app')
+  rescue Tempo
+    raise
   rescue Erro
     GlobalConfigService.load('WHATSAPP_APP_ID', '').presence || raise(Erro, 'não foi possível descobrir o app Meta do token da caixa')
   end
 
   def graph(metodo, caminho, query: {}, body: nil, headers: {})
-    resposta = HTTParty.send(metodo, Crm::Disparos.graph_url(caminho), query: query, body: body, timeout: TIMEOUT,
-                                                                       headers: headers.merge('Authorization' => "Bearer #{token}"))
+    resposta = http(metodo, Crm::Disparos.graph_url(caminho), query: query, body: body,
+                                                              headers: headers.merge('Authorization' => "Bearer #{token}"))
     raise Erro, erro_meta(resposta) unless resposta.success?
 
     resposta.parsed_response.is_a?(Hash) ? resposta.parsed_response : {}
-  rescue Net::OpenTimeout, Net::ReadTimeout, SocketError, Errno::ECONNREFUSED, Errno::ECONNRESET, OpenSSL::SSL::SSLError => e
-    raise Erro, "rede: #{e.class.name}"
   end
 
   def erro_meta(resposta)
