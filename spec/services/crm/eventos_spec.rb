@@ -17,4 +17,16 @@ RSpec.describe Crm::Eventos do
         .to eq(%w[131026 131050 sem_retorno_meta sem_retorno_meta sem_retorno_meta])
     end
   end
+
+  describe '.push' do
+    it 'enfileira o flush só quando a fila completa um lote, não a cada evento acima de 500' do
+      stub_const("#{described_class}::LOTE", 3)
+      allow(Crm::EventosFlushJob).to receive(:perform_later)
+      Redis::Alfred.delete(described_class::LISTS[:id_crm])
+
+      with_modified_env(CRM_EVENTOS_TOKEN: 'token-de-teste') { 7.times { |i| described_class.push(:id_crm, { id: "e#{i}" }) } }
+
+      expect(Crm::EventosFlushJob).to have_received(:perform_later).twice
+    end
+  end
 end
