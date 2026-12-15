@@ -34,6 +34,8 @@ class Webhooks::WhatsappEventsJob < MutexApplicationJob
       handle_message_echo(channel, params)
     else
       handle_message_events(channel, params)
+      # LIV: SALIR → etiqueta optout-promocoes no contato e evento 'saiu' para o CRM.
+      Crm::WhatsappSaidaService.new(channel: channel, params: params).perform
     end
   end
 

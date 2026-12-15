@@ -1,12 +1,18 @@
 # LIV: eventos de campanha por pessoa para o CRM (contrato F3, crm-contrato-f3.md).
-# Por enquanto só o executor do 5a usa (evento 'aceito' de cada envio). Os status da Meta (entregue, lido),
-# o 'respondeu' e o 'saiu' entram no porte da F3.
+# - 'aceito' de cada envio do executor do 5a;
+# - 'saiu' quando o cliente pede para sair (SALIR), ver Crm::WhatsappSaidaService.
+# Os status da Meta (entregue, lido) e o 'respondeu' entram no porte da F3.
 # Os eventos vão para uma lista no Redis e o Crm::EventosFlushJob manda em lotes de até 500.
 # DESLIGADO enquanto não houver CRM_EVENTOS_TOKEN no ambiente. Nada de telefone ou e-mail em log.
 module Crm::Eventos
   LISTS = { id_crm: 'liv:crm_eventos:id_crm', contato: 'liv:crm_eventos:contato' }.freeze
   PATHS = { id_crm: '/api/campanhas/eventos', contato: '/api/campanhas/eventos-contato' }.freeze
   LOTE = 500
+
+  # Pedido de saída (opt-out): a mensagem inteira tem de ser uma destas palavras (sem acento, caixa ou pontuação).
+  # Cobre o botão de resposta rápida "SALIR" dos modelos em espanhol e o texto digitado.
+  SAIR_PALAVRAS = %w[salir stop baja].freeze
+  JANELA_RESPOSTA = 7.days
 
   module_function
 
@@ -33,5 +39,15 @@ module Crm::Eventos
 
   def hora(time)
     time.in_time_zone('America/Guayaquil').iso8601
+  end
+
+  # "SALIR", "¡Salir!", "salir." ou o botão de resposta rápida "SALIR". "quiero salir hoy" não conta.
+  def saida?(texto)
+    SAIR_PALAVRAS.include?(I18n.transliterate(texto.to_s).downcase.gsub(/[^a-z ]/, ' ').squish)
+  end
+
+  # Mensagem do cliente no WhatsApp pedindo para sair: não vai para a IA (AgentBotListener).
+  def mensagem_saida?(message)
+    message.incoming? && message.inbox&.channel_type == 'Channel::Whatsapp' && saida?(message.content)
   end
 end
