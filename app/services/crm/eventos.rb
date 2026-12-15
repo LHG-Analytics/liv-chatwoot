@@ -43,7 +43,8 @@ module Crm::Eventos
     return unless enabled?
 
     tamanho = Redis::Alfred.with { |conn| conn.rpush(LISTS.fetch(tipo), evento.to_json) }
-    Crm::EventosFlushJob.perform_later if tamanho >= LOTE
+    # Só quando a fila completa um lote (500, 1000, …): acima de 500, cada push enfileirava um flush a mais (vazio).
+    Crm::EventosFlushJob.perform_later if (tamanho % LOTE).zero?
   end
 
   def hora(time)
