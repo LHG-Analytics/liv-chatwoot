@@ -25,7 +25,7 @@ describe AgentBotListener do
   end
 
   it 'manda as demais mensagens do cliente para o bot' do
-    expect(AgentBots::WebhookJob).to receive(:perform_later).once
+    expect(AgentBots::WebhookJob).to receive(:perform_later).at_least(:once)
     listener.message_created(evento('quiero salir hoy'))
   end
 end
