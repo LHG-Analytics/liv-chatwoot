@@ -103,8 +103,9 @@ RSpec.describe Crm::WhatsappEventosService do
                        created_at: 1.day.ago, additional_attributes: { 'crm' => crm })
     end
 
-    def params_status(id, status)
-      { entry: [{ changes: [{ value: { statuses: [{ id: id, status: status, timestamp: instante.to_i.to_s }] } }] }] }.with_indifferent_access
+    def params_status(id, status, errors: nil)
+      item = { id: id, status: status, timestamp: instante.to_i.to_s, errors: errors }.compact
+      { entry: [{ changes: [{ value: { statuses: [item] } }] }] }.with_indifferent_access
     end
 
     def evento(id, tipo, time)
@@ -120,10 +121,21 @@ RSpec.describe Crm::WhatsappEventosService do
       executar(params_status('wamid.camp', 'read'))
     end
 
-    it 'sent e failed não viram evento (o aceito e a falha saem do executor)' do
-      expect(Crm::Eventos).not_to receive(:push)
+    it 'sent vira enviado' do
+      expect(Crm::Eventos).to receive(:push).with(:id_crm, evento('wamid.camp:enviado', 'enviado', instante))
 
       executar(params_status('wamid.camp', 'sent'))
+    end
+
+    it 'failed vira falha só com o codigo da Meta (nenhum campo fora do contrato)' do
+      expect(Crm::Eventos).to receive(:push).with(:id_crm, evento('wamid.camp:falha', 'falha', instante).merge(codigo: '131026'))
+
+      executar(params_status('wamid.camp', 'failed', errors: [{ code: 131_026, title: 'Message undeliverable' }]))
+    end
+
+    it 'failed sem código vai como sem_retorno_meta' do
+      expect(Crm::Eventos).to receive(:push).with(:id_crm, evento('wamid.camp:falha', 'falha', instante).merge(codigo: 'sem_retorno_meta'))
+
       executar(params_status('wamid.camp', 'failed'))
     end
 

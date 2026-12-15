@@ -14,7 +14,16 @@ module Crm::Eventos
   SAIR_PALAVRAS = %w[salir stop baja].freeze
   JANELA_RESPOSTA = 7.days
 
+  # 'codigo' do evento 'falha' (o CRM exige; letras, números, _ . - até 40): o código de erro da Meta, ou estes.
+  CODIGO_SEM_META = 'sem_retorno_meta'.freeze
+  CODIGO_OPTOUT = 'optout_chat'.freeze
+
   module_function
+
+  def codigo_falha(codigo_meta)
+    codigo = codigo_meta.to_s
+    codigo.match?(/\A[A-Za-z0-9_.-]{1,40}\z/) ? codigo : CODIGO_SEM_META
+  end
 
   def enabled?
     token.present?

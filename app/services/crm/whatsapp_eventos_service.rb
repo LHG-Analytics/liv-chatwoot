@@ -1,7 +1,8 @@
 # LIV: transforma o webhook da Meta (já processado pelo Webhooks::WhatsappEventsJob) em eventos do CRM.
 # Porte do Crm::WhatsappEventosService do Chat LHG, mesmo contrato (POST /api/campanhas/eventos, Bearer CRM_EVENTOS_TOKEN):
-# - Status delivered/read de mensagem de campanha do CRM (additional_attributes.crm, gravado pelo executor do 5a)
-#   → 'entregue'/'lido'. O 'aceito' já sai do executor no envio, e a falha vai no resultado do lote.
+# - Status sent/delivered/read/failed de mensagem de campanha do CRM (additional_attributes.crm, gravado pelo executor
+#   do 5a) → 'enviado'/'entregue'/'lido'/'falha'. O 'aceito' já sai do executor no envio. A falha leva SEMPRE o
+#   'codigo' da Meta (errors[0].code; 'sem_retorno_meta' se faltar). 131026 e 131050 bloqueiam o contato no CRM.
 # - Mensagem do cliente:
 #   - SALIR (Crm::Eventos.saida?): etiqueta optout-promocoes no contato SEMPRE (campanhas pulam) e evento 'saiu':
 #     com id_crm se houve campanha do CRM nos últimos 7 dias nesta caixa, senão por telefone, como 'fora-de-campanha'
@@ -12,7 +13,7 @@
 class Crm::WhatsappEventosService
   pattr_initialize [:channel!, :params!]
 
-  STATUS_TIPO = { 'delivered' => 'entregue', 'read' => 'lido' }.freeze
+  STATUS_TIPO = { 'sent' => 'enviado', 'delivered' => 'entregue', 'read' => 'lido', 'failed' => 'falha' }.freeze
 
   def perform
     if value[:statuses].present?
@@ -34,11 +35,16 @@ class Crm::WhatsappEventosService
     return unless Crm::Eventos.enabled?
 
     tipo = STATUS_TIPO[status[:status]]
-    message = tipo && Message.find_by(source_id: status[:id], inbox_id: channel.inbox.id)
-    crm = message&.additional_attributes&.dig('crm')
+    crm = tipo && campanha_do_wamid(status[:id])
     return if crm.blank?
 
-    Crm::Eventos.push(:id_crm, evento_id_crm(crm, "#{status[:id]}:#{tipo}", tipo, Time.zone.at(status[:timestamp].to_i)))
+    evento = evento_id_crm(crm, "#{status[:id]}:#{tipo}", tipo, Time.zone.at(status[:timestamp].to_i))
+    evento[:codigo] = Crm::Eventos.codigo_falha(status.dig(:errors, 0, :code)) if tipo == 'falha'
+    Crm::Eventos.push(:id_crm, evento)
+  end
+
+  def campanha_do_wamid(wamid)
+    Message.find_by(source_id: wamid, inbox_id: channel.inbox.id)&.additional_attributes&.dig('crm')
   end
 
   def process_inbound(payload)
