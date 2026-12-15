@@ -22,6 +22,11 @@ module Crm::Caixas
     inbox_id(marca).present?
   end
 
+  # Caminho inverso: a marca da caixa (para o 'saiu' fora de campanha).
+  def marca_da_caixa(inbox_id)
+    por_marca.key(inbox_id.to_i)
+  end
+
   def inbox(marca)
     id = inbox_id(marca)
     Inbox.find_by(id: id) if id
