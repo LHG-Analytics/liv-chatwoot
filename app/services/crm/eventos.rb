@@ -1,7 +1,7 @@
 # LIV: eventos de campanha por pessoa para o CRM (contrato F3, crm-contrato-f3.md).
 # - 'aceito' de cada envio do executor do 5a;
-# - 'saiu' quando o cliente pede para sair (SALIR), ver Crm::WhatsappSaidaService.
-# Os status da Meta (entregue, lido) e o 'respondeu' entram no porte da F3.
+# - 'saiu' (SALIR), 'respondeu', 'entregue' e 'lido' das mensagens de campanha: ver Crm::WhatsappEventosService.
+# O status 'falha' assíncrono (failed depois do aceito) ainda não vai: a recusa no envio sai no resultado do lote.
 # Os eventos vão para uma lista no Redis e o Crm::EventosFlushJob manda em lotes de até 500.
 # DESLIGADO enquanto não houver CRM_EVENTOS_TOKEN no ambiente. Nada de telefone ou e-mail em log.
 module Crm::Eventos

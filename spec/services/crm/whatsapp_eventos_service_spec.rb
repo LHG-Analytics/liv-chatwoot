@@ -1,7 +1,7 @@
 require 'rails_helper'
 
-# LIV: cliente pede para sair (SALIR) no WhatsApp → etiqueta optout-promocoes e evento 'saiu' para o CRM.
-RSpec.describe Crm::WhatsappSaidaService do
+# LIV: eventos de campanha do CRM a partir do webhook da Meta (entregue, lido, respondeu, saiu + etiqueta optout-promocoes).
+RSpec.describe Crm::WhatsappEventosService do
   let(:account) { create(:account) }
   let(:channel) do
     create(:channel_whatsapp, account: account, provider: 'whatsapp_cloud', validate_provider_config: false, sync_templates: false)
@@ -67,7 +67,7 @@ RSpec.describe Crm::WhatsappSaidaService do
     executar(params_texto('salir'))
   end
 
-  it 'não faz nada quando a mensagem só contém a palavra' do
+  it 'não etiqueta nem manda nada quando a mensagem só contém a palavra e não houve campanha' do
     recebida('quiero salir hoy a las 8')
     expect(Crm::Eventos).not_to receive(:push)
 
@@ -86,9 +86,62 @@ RSpec.describe Crm::WhatsappSaidaService do
     expect(Redis::Alfred.with { |conn| conn.llen(Crm::Eventos::LISTS[:contato]) }).to eq(0)
   end
 
-  it 'ignora status da Meta' do
+  it 'ignora status de mensagem que não é de campanha do CRM' do
     expect(Crm::Eventos).not_to receive(:push)
 
+    create(:message, account: account, inbox: inbox, conversation: conversation, message_type: :outgoing, source_id: 'wamid.x')
+
     executar({ entry: [{ changes: [{ value: { statuses: [{ id: 'wamid.x', status: 'read' }] } }] }] }.with_indifferent_access)
+  end
+
+  describe 'status e resposta das mensagens de campanha do CRM' do
+    let(:crm) { { 'campanha' => 'liv-diciembre', 'id_crm' => 'aaaaaaaaaaaaaaaa', 'ref' => 'disparo-77' } }
+    let(:instante) { Time.zone.parse('2026-12-15T10:00:00-05:00') }
+
+    before do
+      create(:message, account: account, inbox: inbox, conversation: conversation, message_type: :template, source_id: 'wamid.camp',
+                       created_at: 1.day.ago, additional_attributes: { 'crm' => crm })
+    end
+
+    def params_status(id, status)
+      { entry: [{ changes: [{ value: { statuses: [{ id: id, status: status, timestamp: instante.to_i.to_s }] } }] }] }.with_indifferent_access
+    end
+
+    def evento(id, tipo, time)
+      { id: id, campanha: 'liv-diciembre', id_crm: 'aaaaaaaaaaaaaaaa', canal: 'whatsapp', tipo: tipo, em: Crm::Eventos.hora(time), ref: 'disparo-77' }
+    end
+
+    it 'delivered vira entregue e read vira lido, com id fixo por wamid e tipo (o CRM ignora repetidos)' do
+      expect(Crm::Eventos).to receive(:push).with(:id_crm, evento('wamid.camp:entregue', 'entregue', instante)).twice
+      expect(Crm::Eventos).to receive(:push).with(:id_crm, evento('wamid.camp:lido', 'lido', instante))
+
+      executar(params_status('wamid.camp', 'delivered'))
+      executar(params_status('wamid.camp', 'delivered'))
+      executar(params_status('wamid.camp', 'read'))
+    end
+
+    it 'sent e failed não viram evento (o aceito e a falha saem do executor)' do
+      expect(Crm::Eventos).not_to receive(:push)
+
+      executar(params_status('wamid.camp', 'sent'))
+      executar(params_status('wamid.camp', 'failed'))
+    end
+
+    it 'sem token do CRM não enfileira status' do
+      env[:CRM_EVENTOS_TOKEN] = nil
+
+      executar(params_status('wamid.camp', 'read'))
+
+      expect(Redis::Alfred.with { |conn| conn.llen(Crm::Eventos::LISTS[:id_crm]) }).to eq(0)
+    end
+
+    it 'resposta comum do cliente vira respondeu da campanha, sem conteúdo e sem etiqueta' do
+      mensagem = recebida('¿Hay habitaciones para hoy?')
+      expect(Crm::Eventos).to receive(:push).with(:id_crm, evento('wamid.camp:respondeu', 'respondeu', mensagem.created_at))
+
+      executar(params_texto('¿Hay habitaciones para hoy?'))
+
+      expect(contact.reload.label_list).not_to include('optout-promocoes')
+    end
   end
 end
