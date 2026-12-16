@@ -55,12 +55,14 @@ RSpec.describe Crm::CustosJob do
   it 'acima do lote, divide os envios e ajusta a posição das recusas' do
     stub_const('Crm::Custos::LOTE', 2)
     stub_meta([ponto(13, 'MARKETING', 'REGULAR', 1, 0.1), ponto(14, 'MARKETING', 'REGULAR', 1, 0.1), ponto(15, 'MARKETING', 'REGULAR', 1, 0.1)])
-    resposta_crm.merge!(gravados: 1, recusados: [{ i: 0, motivo: 'categoria inválida' }])
+    lotes = stub_request(:post, crm_url).to_return(status: 200, headers: json,
+                                                   body: { ok: true, gravados: 1, atualizados: 0,
+                                                           recusados: [{ i: 0, motivo: 'categoria inválida' }] }.to_json)
     allow(Rails.logger).to receive(:warn)
 
     executar
 
-    expect(crm).to have_been_requested.twice
+    expect(lotes).to have_been_requested.twice
     expect(Rails.logger).to have_received(:warn).with('CRM custos: linha 0 recusada (categoria inválida)')
     expect(Rails.logger).to have_received(:warn).with('CRM custos: linha 2 recusada (categoria inválida)')
   end
