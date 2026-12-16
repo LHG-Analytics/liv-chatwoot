@@ -95,3 +95,10 @@ crm_numeros_qualidade:
   cron: '5 * * * *'
   class: 'Crm::NumerosQualidadeJob'
   queue: campaign
+
+# executed daily at 06:00 Brasília
+# LIV (resultado automático, item d): custo da Meta dos últimos 3 dias de cada marca para o CRM
+crm_custos:
+  cron: '0 6 * * * America/Sao_Paulo'
+  class: 'Crm::CustosJob'
+  queue: campaign
