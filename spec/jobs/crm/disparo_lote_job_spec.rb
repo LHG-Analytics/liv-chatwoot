@@ -44,7 +44,7 @@ RSpec.describe Crm::DisparoLoteJob do
 
   before do
     allow(Crm::Caixas).to receive(:por_marca).and_return({ 'liv' => inbox.id })
-    %i[lock resultado enviados falhas].each { |t| Redis::Alfred.delete(chave(t)) }
+    %i[lock resultado enviados falhas tentados].each { |t| Redis::Alfred.delete(chave(t)) }
     Redis::Alfred.delete(Crm::Eventos::LISTS[:id_crm])
   end
 
@@ -101,12 +101,20 @@ RSpec.describe Crm::DisparoLoteJob do
     expect(eventos_crm).to be_empty
   end
 
-  it "erro de rede no envio: evento 'falha' com codigo sem_retorno_meta" do
-    stub_request(:post, meta_url).to_timeout
+  it "conexão que nem abriu: evento 'falha' com codigo sem_retorno_meta" do
+    stub_request(:post, meta_url).to_raise(Errno::ECONNREFUSED)
     stub_lote(body: lote.merge(pessoas: pessoas.first(1)))
     described_class.perform_now('77', 1)
 
     expect(eventos_crm.pluck('codigo')).to eq(['sem_retorno_meta'])
+  end
+
+  it "envio incerto (Meta não respondeu): nenhum evento 'falha'" do
+    stub_request(:post, meta_url).to_raise(Net::ReadTimeout)
+    stub_lote(body: lote.merge(pessoas: pessoas.first(1)))
+    described_class.perform_now('77', 1)
+
+    expect(eventos_crm).to be_empty
   end
 
   it 'erro da Meta vira falha com o código, sem contato, e não deixa mensagem na conversa' do
@@ -209,5 +217,237 @@ RSpec.describe Crm::DisparoLoteJob do
 
     expect(meta).not_to have_been_requested
     expect(resultado).not_to have_been_requested
+  end
+
+  context 'when pode ter saído (a confirmar), com a trava do lote' do
+    let(:ana) { 'aaaaaaaaaaaaaaaa' }
+    let(:bia) { 'bbbbbbbbbbbbbbbb' }
+    let(:aceita) { { status: 200, body: { messages: [{ id: 'wamid.9' }] }.to_json, headers: { 'Content-Type' => 'application/json' } } }
+
+    def para(numero) = a_request(:post, meta_url).with { |req| JSON.parse(req.body)['to'] == "59399000000#{numero}" }
+
+    def resultado_com(enviados, falhas)
+      a_request(:post, resultado_url).with(body: { enviados: enviados, ids_executor: enviados,
+                                                   falhas: falhas.map { |id_crm, motivo| { id_crm: id_crm, motivo: motivo } } })
+    end
+
+    def novo_aviso
+      Redis::Alfred.delete(chave(:resultado))
+      described_class.perform_now('77', 1)
+    end
+
+    def eventos_falha = eventos_crm.select { |e| e['tipo'] == 'falha' }
+
+    before { stub_lote }
+
+    it "queda depois da Meta aceitar: a retomada não reenvia e a pessoa volta 'rede: interrompido'" do
+      chamadas = 0
+      stub_request(:post, meta_url).to_return do
+        chamadas += 1
+        raise Interrupt if chamadas == 1
+
+        aceita
+      end
+      expect { described_class.perform_now('77', 1) }.to raise_error(Interrupt)
+      expect(resultado).not_to have_been_requested
+
+      described_class.perform_now('77', 1)
+
+      expect(para(1)).to have_been_made.once
+      expect(para(2)).to have_been_made.once
+      expect(resultado_com(1, ana => 'rede: interrompido')).to have_been_made
+    end
+
+    it 'erro ao gravar com o wamid em mãos: conta como enviada, com uma chamada só à Meta' do
+      allow_any_instance_of(Message).to receive(:update_column).and_raise(ActiveRecord::StatementInvalid) # rubocop:disable RSpec/AnyInstance
+      described_class.perform_now('77', 1)
+
+      expect(meta).to have_been_requested.twice
+      expect(resultado_com(2, {})).to have_been_made
+      expect(eventos_crm.pluck('tipo')).to eq(%w[aceito aceito])
+    end
+
+    it "ReadTimeout fica a confirmar ('rede:'), sem evento 'falha', e não é reenviado num novo aviso" do
+      stub_request(:post, meta_url).to_raise(Net::ReadTimeout).then.to_return(aceita)
+      described_class.perform_now('77', 1)
+      novo_aviso
+
+      expect(para(1)).to have_been_made.once
+      expect(resultado_com(1, ana => 'rede: Net::ReadTimeout')).to have_been_made.twice
+      expect(eventos_falha).to be_empty
+    end
+
+    it "OpenTimeout não saiu daqui: falha 'conexao:' com evento sem_retorno_meta" do
+      stub_request(:post, meta_url).to_raise(Net::OpenTimeout).then.to_return(aceita)
+      described_class.perform_now('77', 1)
+
+      expect(resultado_com(1, ana => 'conexao: Net::OpenTimeout')).to have_been_made
+      expect(eventos_falha).to contain_exactly(include('id_crm' => ana, 'codigo' => 'sem_retorno_meta'))
+    end
+
+    it "5xx sem corpo de erro da Meta: 'rede: sem resposta da Meta', sem evento 'falha'" do
+      stub_request(:post, meta_url).to_return({ status: 502, body: 'Bad Gateway' }, aceita)
+      described_class.perform_now('77', 1)
+
+      expect(resultado_com(1, ana => 'rede: sem resposta da Meta')).to have_been_made
+      expect(eventos_falha).to be_empty
+    end
+
+    it 'dois avisos juntos: o 2º não envia nem manda resultado' do
+      chamadas = 0
+      stub_request(:post, meta_url).to_return do
+        chamadas += 1
+        described_class.perform_now('77', 1) if chamadas == 1
+        aceita
+      end
+      described_class.perform_now('77', 1)
+
+      expect(a_request(:get, lote_url)).to have_been_made.once
+      expect(para(1)).to have_been_made.once
+      expect(para(2)).to have_been_made.once
+      expect(resultado).to have_been_requested.once
+    end
+
+    it 'trava vencida e assumida por outra execução: a 1ª para, não apaga a trava alheia e ninguém recebe duas vezes' do
+      chamadas = 0
+      stub_request(:post, meta_url).to_return do
+        chamadas += 1
+        Redis::Alfred.set(chave(:lock), 'outra-execucao', ex: 600) if chamadas == 1
+        aceita
+      end
+      described_class.perform_now('77', 1)
+
+      expect(para(2)).not_to have_been_made
+      expect(resultado).not_to have_been_requested
+      expect(Redis::Alfred.get(chave(:lock))).to eq('outra-execucao')
+
+      Redis::Alfred.delete(chave(:lock))
+      described_class.perform_now('77', 1)
+
+      expect(para(1)).to have_been_made.once
+      expect(para(2)).to have_been_made.once
+      expect(resultado_com(2, {})).to have_been_made
+    end
+
+    it 'trava órfã: o aviso sai sem enviar, e a trava tem prazo de até 10 min' do
+      Redis::Alfred.set(chave(:lock), 'morta', ex: described_class::LOCK_TTL.to_i)
+      described_class.perform_now('77', 1)
+
+      expect(meta).not_to have_been_requested
+      expect(resultado).not_to have_been_requested
+      expect(Redis::Alfred.ttl(chave(:lock))).to be_between(1, 600)
+    end
+
+    it 'guarda enviados, falhas, tentados e resultado por 7 dias' do
+      stub_request(:post, meta_url).to_return(aceita)
+      create(:contact, account: account, phone_number: '+593990000002').add_labels(['optout-promocoes'])
+      described_class.perform_now('77', 1)
+
+      %i[enviados falhas tentados resultado].each do |tipo|
+        expect(Redis::Alfred.ttl(chave(tipo))).to be_between(7.days.to_i - 60, 7.days.to_i)
+      end
+    end
+
+    it 'a conta do lote fecha: enviado + falha + a confirmar = pessoas, sem campo novo no corpo' do
+      stub_lote(body: lote.merge(pessoas: pessoas + [{ 'id_crm' => 'cccccccccccccccc', 'contato' => '+593990000003', 'primeiro_nome' => 'Cris' }]))
+      recusa = { status: 400, body: { error: { code: 131_026, message: 'Message undeliverable' } }.to_json,
+                 headers: { 'Content-Type' => 'application/json' } }
+      stub_request(:post, meta_url).to_return(aceita, recusa).then.to_raise(Net::ReadTimeout)
+      described_class.perform_now('77', 1)
+
+      expect(resultado_com(1, bia => '131026: Message undeliverable', 'cccccccccccccccc' => 'rede: Net::ReadTimeout')).to have_been_made
+    end
+  end
+
+  context 'with lote de 1 pessoa: dois avisos do mesmo lote, uma chamada só à Meta' do
+    let(:ana) { 'aaaaaaaaaaaaaaaa' }
+    let(:lote_de_um) { lote.merge(pessoas: pessoas.first(1)) }
+    let(:aceita) { { status: 200, body: { messages: [{ id: 'wamid.9' }] }.to_json, headers: json } }
+
+    def json = { 'Content-Type' => 'application/json' }
+
+    def resultado_com(enviados, falhas)
+      a_request(:post, resultado_url).with(body: { enviados: enviados, ids_executor: enviados, falhas: falhas })
+    end
+
+    before { stub_lote(body: lote_de_um) }
+
+    it 'dois avisos ao mesmo tempo' do
+      avisos = 0
+      stub_request(:get, lote_url).to_return do
+        avisos += 1
+        described_class.perform_now('77', 1) if avisos == 1
+        { status: 200, body: lote_de_um.to_json, headers: json }
+      end
+      described_class.perform_now('77', 1)
+
+      expect(meta).to have_been_requested.once
+      expect(a_request(:get, lote_url)).to have_been_made.once
+      expect(resultado_com(1, [])).to have_been_made.once
+    end
+
+    it 'dois jobs na fila, executados um depois do outro' do
+      2.times { described_class.perform_later('77', 1) }
+      perform_enqueued_jobs(only: described_class)
+
+      expect(meta).to have_been_requested.once
+      expect(resultado_com(1, [])).to have_been_made.once
+    end
+
+    it '2º aviso chega no meio do envio' do
+      chamadas = 0
+      stub_request(:post, meta_url).to_return do
+        chamadas += 1
+        described_class.perform_now('77', 1) if chamadas == 1
+        aceita
+      end
+      described_class.perform_now('77', 1)
+
+      expect(a_request(:post, meta_url)).to have_been_made.once
+      expect(resultado_com(1, [])).to have_been_made.once
+    end
+
+    it '2º aviso depois do resultado, mesmo sem a chave do resultado e com o CRM em 409' do
+      described_class.perform_now('77', 1)
+      described_class.perform_now('77', 1)
+      Redis::Alfred.delete(chave(:resultado))
+      stub_lote(status: 409, body: { ja_enviado: true })
+      described_class.perform_now('77', 1)
+
+      expect(meta).to have_been_requested.once
+      expect(resultado_com(1, [])).to have_been_made.once
+    end
+
+    it "processo cai depois de a Meta aceitar: a retomada não chama a Meta e reporta 'rede: interrompido'" do
+      chamadas = 0
+      stub_request(:post, meta_url).to_return do
+        chamadas += 1
+        raise Interrupt if chamadas == 1
+
+        aceita
+      end
+      expect { described_class.perform_now('77', 1) }.to raise_error(Interrupt)
+      described_class.perform_now('77', 1)
+
+      expect(a_request(:post, meta_url)).to have_been_made.once
+      expect(resultado_com(0, [{ id_crm: ana, motivo: 'rede: interrompido' }])).to have_been_made.once
+      expect(eventos_crm).to be_empty
+    end
+
+    it 'processo cai depois de gravar o envio e antes do resultado: a retomada só manda o resultado' do
+      posts = 0
+      stub_request(:post, resultado_url).to_return do
+        posts += 1
+        raise Interrupt if posts == 1
+
+        { status: 200, body: { ok: true }.to_json, headers: json }
+      end
+      expect { described_class.perform_now('77', 1) }.to raise_error(Interrupt)
+      described_class.perform_now('77', 1)
+
+      expect(meta).to have_been_requested.once
+      # A 1ª tentativa (interrompida) e a da retomada, com o mesmo corpo.
+      expect(resultado_com(1, [])).to have_been_made.twice
+    end
   end
 end
