@@ -115,7 +115,7 @@ RSpec.describe Crm::DisparoLoteJob do
       escrita.write("#{e.class}: #{e.message}\n#{e.backtrace&.first(10)&.join("\n")}")
     ensure
       escrita.close
-      exit!(true) # rubocop:disable Rails/Exit
+      exit!(true)
     end
     escrita.close
     filhos[pid] = leitura
