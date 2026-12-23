@@ -101,12 +101,29 @@ RSpec.describe Crm::DisparoLoteJob do
     expect(eventos_crm).to be_empty
   end
 
-  it "conexão que nem abriu: evento 'falha' com codigo sem_retorno_meta" do
+  it "conexão que nem abriu: 'conexao:' no resultado e evento 'falha' nao_saiu (volta ao reenvio)" do
     stub_request(:post, meta_url).to_raise(Errno::ECONNREFUSED)
     stub_lote(body: lote.merge(pessoas: pessoas.first(1)))
     described_class.perform_now('77', 1)
 
-    expect(eventos_crm.pluck('codigo')).to eq(['sem_retorno_meta'])
+    expect(a_request(:post, resultado_url).with(body: { enviados: 0, ids_executor: 0,
+                                                        falhas: [{ id_crm: 'aaaaaaaaaaaaaaaa', motivo: 'conexao: Errno::ECONNREFUSED' }] }))
+      .to have_been_made
+    expect(eventos_crm).to contain_exactly(include('tipo' => 'falha', 'codigo' => 'nao_saiu', 'id' => 'disparo-77:aaaaaaaaaaaaaaaa:falha'))
+  end
+
+  it "erro no Chat antes da marca: não chama a Meta, 'erro no chat:' no resultado e evento 'falha' nao_saiu" do
+    allow(ContactInboxWithContactBuilder).to receive(:new).and_raise(RuntimeError)
+    meta = stub_request(:post, meta_url)
+    stub_lote(body: lote.merge(pessoas: pessoas.first(1)))
+    described_class.perform_now('77', 1)
+
+    expect(meta).not_to have_been_requested
+    expect(a_request(:post, resultado_url).with(body: { enviados: 0, ids_executor: 0,
+                                                        falhas: [{ id_crm: 'aaaaaaaaaaaaaaaa', motivo: 'erro no chat: RuntimeError' }] }))
+      .to have_been_made
+    expect(eventos_crm).to contain_exactly(include('tipo' => 'falha', 'codigo' => 'nao_saiu'))
+    expect(Redis::Alfred.hexists(chave(:tentados), 'aaaaaaaaaaaaaaaa')).to be(false)
   end
 
   it "envio incerto (Meta não respondeu): nenhum evento 'falha'" do
@@ -277,12 +294,12 @@ RSpec.describe Crm::DisparoLoteJob do
       expect(eventos_falha).to be_empty
     end
 
-    it "OpenTimeout não saiu daqui: falha 'conexao:' com evento sem_retorno_meta" do
+    it "OpenTimeout não saiu daqui: falha 'conexao:' com evento nao_saiu, nunca sem_retorno_meta" do
       stub_request(:post, meta_url).to_raise(Net::OpenTimeout).then.to_return(aceita)
       described_class.perform_now('77', 1)
 
       expect(resultado_com(1, ana => 'conexao: Net::OpenTimeout')).to have_been_made
-      expect(eventos_falha).to contain_exactly(include('id_crm' => ana, 'codigo' => 'sem_retorno_meta'))
+      expect(eventos_falha).to contain_exactly(include('id_crm' => ana, 'codigo' => 'nao_saiu'))
     end
 
     it "5xx sem corpo de erro da Meta: 'rede: sem resposta da Meta', sem evento 'falha'" do

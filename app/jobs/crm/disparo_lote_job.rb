@@ -7,13 +7,14 @@
 #    Cada envio vira contato + conversa + mensagem 'template' no Chatwoot, com additional_attributes.crm
 #    (campanha, id_crm, ref 'disparo-<id>'), pronto para os status, o 'respondeu' e o 'saiu' (Crm::WhatsappEventosService),
 #    e a IA vê a campanha no histórico. Quem tem a etiqueta optout-promocoes não recebe ('optout no chat').
-#    Evento 'aceito' para cada envio; evento 'falha' com 'codigo' para o optout ('optout_chat') e para a recusa da Meta
-#    no envio (o código dela, ou 'sem_retorno_meta'). As demais recusas locais vão só no resultado do lote.
+#    Evento 'aceito' para cada envio. Evento 'falha' com 'codigo' só quando é certo que a pessoa não recebeu:
+#    optout ('optout_chat'), recusa da Meta (o código dela), conexão que nem abriu ou erro no Chat antes da Meta
+#    ('nao_saiu', que o CRM devolve ao reenvio). As demais recusas locais vão só no resultado do lote.
 #    Antes de chamar a Meta a pessoa é marcada em 'tentados' (7 dias): quem foi marcado não recebe de novo.
 #    Modelo com cabeçalho de imagem e lote sem whatsapp.cabecalho: todos voltam 'modelo pede imagem', sem Meta.
 # 3. POST do resultado { enviados, ids_executor, falhas[{id_crm, motivo}] }, sem contato. Motivo 'rede: ...'
-#    quer dizer "pode ter saído, a confirmar" (queda ou Meta sem resposta), sem evento 'falha'; o que com certeza
-#    não saiu daqui é 'conexao: ...'.
+#    quer dizer "pode ter saído, a confirmar" (queda ou Meta sem resposta), SEM evento 'falha' (nunca 'nao_saiu' na
+#    dúvida); o que com certeza não saiu daqui é 'conexao: ...' ou 'erro no chat: ...', com evento 'nao_saiu'.
 # A trava do lote tem um dono (token): quem a perde para sem enviar e sem gravar o resultado.
 # Nada de telefone ou nome em log.
 class Crm::DisparoLoteJob < ApplicationJob
@@ -150,7 +151,8 @@ class Crm::DisparoLoteJob < ApplicationJob
     return Redis::Alfred.hset(chave(:tentados), pessoa['id_crm'], motivo.start_with?('rede: ') ? motivo : SEM_RESPOSTA) if incerto
     return unless motivo
 
-    recusar(lote, pessoa, motivo.sub(/\Arede:/, 'conexao:'), Crm::Eventos.codigo_falha(motivo[/\A\d+(?=:)/]))
+    # Recusa da Meta: o código dela. Sem código (conexão que nem abriu, erro no Chat antes da marca): com certeza não saiu.
+    recusar(lote, pessoa, motivo.sub(/\Arede:/, 'conexao:'), motivo[/\A\d+(?=:)/] || Crm::Eventos::CODIGO_NAO_SAIU)
   end
 
   def aceito(lote, pessoa, wamid)
