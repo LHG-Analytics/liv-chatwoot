@@ -123,7 +123,7 @@ RSpec.describe Crm::DisparoLoteJob do
                                                         falhas: [{ id_crm: 'aaaaaaaaaaaaaaaa', motivo: 'erro no chat: RuntimeError' }] }))
       .to have_been_made
     expect(eventos_crm).to contain_exactly(include('tipo' => 'falha', 'codigo' => 'nao_saiu'))
-    expect(Redis::Alfred.hexists(chave(:tentados), 'aaaaaaaaaaaaaaaa')).to be(false)
+    expect(Redis::Alfred.with { |c| c.hget(chave(:tentados), 'aaaaaaaaaaaaaaaa') }).to be_nil
   end
 
   it "envio incerto (Meta não respondeu): nenhum evento 'falha'" do
