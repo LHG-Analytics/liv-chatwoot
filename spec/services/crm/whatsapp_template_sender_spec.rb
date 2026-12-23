@@ -71,4 +71,38 @@ RSpec.describe Crm::WhatsappTemplateSender do
 
     expect(componentes.pluck('type')).to eq(%w[body])
   end
+
+  describe 'desfecho incerto (terceiro elemento)' do
+    def enviar = described_class.new(channel: channel, disparo_id: '77', whatsapp: whatsapp).call('593990000001', pessoa)
+
+    def responder(status, body)
+      stub_request(:post, meta_url).to_return(status: status, body: body.to_json, headers: { 'Content-Type' => 'application/json' })
+    end
+
+    it 'sem resposta depois de sair daqui: incerto' do
+      [Net::ReadTimeout, Errno::ECONNRESET, OpenSSL::SSL::SSLError].each do |erro|
+        stub_request(:post, meta_url).to_raise(erro)
+        expect(enviar).to eq([nil, "rede: #{erro.name}", true])
+      end
+    end
+
+    it 'não chegou a sair: falha simples' do
+      [Net::OpenTimeout, SocketError, Errno::ECONNREFUSED].each do |erro|
+        stub_request(:post, meta_url).to_raise(erro)
+        expect(enviar).to eq([nil, "rede: #{erro.name}"])
+      end
+    end
+
+    it '200 sem wamid e 5xx sem código da Meta: incerto' do
+      responder(200, {})
+      expect(enviar).to eq([nil, '200: erro da Meta', true])
+      responder(503, {})
+      expect(enviar).to eq([nil, '503: erro da Meta', true])
+    end
+
+    it 'erro com código da Meta, mesmo 5xx: falha simples' do
+      responder(500, { error: { code: 131_000, message: 'Something went wrong' } })
+      expect(enviar).to eq([nil, '131000: Something went wrong'])
+    end
+  end
 end

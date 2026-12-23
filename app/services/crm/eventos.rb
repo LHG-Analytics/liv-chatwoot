@@ -17,6 +17,9 @@ module Crm::Eventos
   # 'codigo' do evento 'falha' (o CRM exige; letras, números, _ . - até 40): o código de erro da Meta, ou estes.
   CODIGO_SEM_META = 'sem_retorno_meta'.freeze
   CODIGO_OPTOUT = 'optout_chat'.freeze
+  # Com certeza não saiu daqui (conexão que nem abriu, erro no Chat antes da Meta): o CRM devolve ao reenvio.
+  # Na dúvida nunca: 'sem_retorno_meta' (ou só 'rede: ...' no resultado do lote) tira a pessoa do reenvio.
+  CODIGO_NAO_SAIU = 'nao_saiu'.freeze
 
   module_function
 

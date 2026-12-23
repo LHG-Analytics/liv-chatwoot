@@ -6,6 +6,7 @@
 #   sem os dois, nenhum parâmetro de botão (URL fixa ou sem botão de URL);
 # - biz_opaque_callback_data = 'crm:<disparo_id>:<id_crm>'.
 # Devolve [wamid, nil] ou [nil, motivo]. O motivo é o código e o título da Meta, sem contato.
+# Com desfecho incerto (a mensagem pode ter saído) devolve [nil, motivo, true].
 class Crm::WhatsappTemplateSender
   pattr_initialize [:channel!, :disparo_id!, :whatsapp!]
 
@@ -15,9 +16,11 @@ class Crm::WhatsappTemplateSender
     wamid = corpo.dig('messages', 0, 'id')
     return [wamid, nil] if response.success? && wamid.present?
 
-    [nil, motivo_meta(corpo['error'] || {}, response.code)]
-  rescue Net::OpenTimeout, Net::ReadTimeout, SocketError, Errno::ECONNREFUSED, Errno::ECONNRESET, OpenSSL::SSL::SSLError => e
+    recusa(response, corpo['error'] || {})
+  rescue Net::OpenTimeout, SocketError, Errno::ECONNREFUSED => e
     [nil, "rede: #{e.class.name}"]
+  rescue Net::ReadTimeout, Errno::ECONNRESET, OpenSSL::SSL::SSLError => e
+    [nil, "rede: #{e.class.name}", true]
   end
 
   TEXTO_FIXO_MAXIMO = 60
@@ -38,6 +41,12 @@ class Crm::WhatsappTemplateSender
   end
 
   private
+
+  # 2xx sem wamid, ou 5xx sem o código da Meta, não diz se a mensagem saiu.
+  def recusa(response, erro)
+    falha = [nil, motivo_meta(erro, response.code)]
+    response.success? || (response.code >= 500 && erro['code'].blank?) ? falha + [true] : falha
+  end
 
   def motivo_meta(erro, http_code)
     texto = erro['message'].presence || erro['title'].presence || 'erro da Meta'
