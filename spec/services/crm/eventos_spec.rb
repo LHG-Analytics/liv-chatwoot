@@ -9,6 +9,16 @@ RSpec.describe Crm::Eventos do
     it 'recusa frases que só contêm a palavra' do
       expect(['quiero salir', 'salir hoy?', 'cancelar', '', nil].map { |t| described_class.saida?(t) }).to all(be(false))
     end
+
+    # Caso real (Chat LHG): o cliente respondeu a hora de saída da reserva ('Sair 12:00') e foi tirado das promoções.
+    it 'recusa mensagem com qualquer número ou hora' do
+      frases = ['Salir 12:00', 'salir 12h', 'salir a las 12', 'Salir 12', '12:00 salir', '2 - Salir', 'stop 2', 'Baja 1', "Salir\n12:00"]
+      expect(frases.map { |t| described_class.saida?(t) }).to all(be(false))
+    end
+
+    it 'continua aceitando as saídas de hoje, com emoji ou espaços' do
+      expect(['Salir', 'SALIR.', ' salir ', '¡Salir!', 'STOP', 'baja', 'salir 🙏'].map { |t| described_class.saida?(t) }).to all(be(true))
+    end
   end
 
   describe '.codigo_falha' do
