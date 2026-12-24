@@ -76,6 +76,18 @@ RSpec.describe Crm::WhatsappEventosService do
     expect(contact.reload.label_list).not_to include('optout-promocoes')
   end
 
+  # Caso real (Chat LHG): 'Sair 12:00' era a hora de saída da reserva e tirava o cliente das promoções.
+  ['Salir 12:00', 'salir a las 12', '2 - Salir'].each do |frase|
+    it "#{frase.inspect} tem número: não é SALIR, não etiqueta nem manda saiu" do
+      recebida(frase)
+      expect(Crm::Eventos).not_to receive(:push)
+
+      executar(params_texto(frase))
+
+      expect(contact.reload.label_list).not_to include('optout-promocoes')
+    end
+  end
+
   it 'etiqueta mesmo sem token do CRM, sem enfileirar evento' do
     recebida('SALIR')
     env[:CRM_EVENTOS_TOKEN] = nil
