@@ -55,7 +55,10 @@ module Crm::Eventos
   end
 
   # "SALIR", "¡Salir!", "salir." ou o botão de resposta rápida "SALIR". "quiero salir hoy" não conta.
+  # Com número junto não é saída: "Salir 12:00" é a hora de deixar a suíte.
   def saida?(texto)
+    return false if texto.to_s.match?(/\p{N}/)
+
     SAIR_PALAVRAS.include?(I18n.transliterate(texto.to_s).downcase.gsub(/[^a-z ]/, ' ').squish)
   end
 
